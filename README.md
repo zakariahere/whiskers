@@ -11,6 +11,7 @@
 
 <p align="center">
   <a href="https://central.sonatype.com/artifact/io.github.zakariahere/whiskers_2.13"><img src="https://img.shields.io/maven-central/v/io.github.zakariahere/whiskers_2.13?label=maven%20central&color=5B4BE8" alt="Maven Central"></a>
+  <a href="https://javadoc.io/doc/io.github.zakariahere/whiskers_3"><img src="https://javadoc.io/badge2/io.github.zakariahere/whiskers_3/scaladoc.svg?color=5B4BE8" alt="Scaladoc"></a>
   <a href="https://github.com/zakariahere/whiskers/actions/workflows/ci.yml"><img src="https://github.com/zakariahere/whiskers/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <img src="https://img.shields.io/badge/scala-2.13%20%7C%203-DC322F" alt="Scala 2.13 | 3">
   <a href="https://modelcontextprotocol.io/specification/2026-07-28"><img src="https://img.shields.io/badge/MCP-2026--07--28-3DE0B8" alt="MCP 2026-07-28"></a>
