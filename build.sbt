@@ -8,7 +8,14 @@ ThisBuild / organizationName := "whiskers contributors"
 ThisBuild / startYear        := Some(2026)
 ThisBuild / licenses         := Seq(License.Apache2)
 ThisBuild / developers       := List(tlGitHubDev("zakariahere", "Zakaria"))
-// Releases are cut by pushing a `v*` tag; no snapshots are published from branches.
+// Maven Central requires url, scm, licenses and developers in every POM. Spelled out rather than derived
+// from the git remote, so `makePom` is complete on any checkout.
+ThisBuild / homepage := Some(url("https://github.com/zakariahere/whiskers"))
+ThisBuild / scmInfo  := Some(
+  ScmInfo(url("https://github.com/zakariahere/whiskers"), "scm:git@github.com:zakariahere/whiskers.git")
+)
+// Releases are cut by pushing a `v*` tag (`tlCiRelease` signs and uploads to Maven Central);
+// no snapshots are published from branches.
 ThisBuild / tlCiReleaseBranches    := Seq.empty
 ThisBuild / tlCiDependencyGraphJob := false
 

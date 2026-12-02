@@ -25,12 +25,14 @@ import whiskers._
 /**
  * Everything a handler knows about the request it is serving. Nothing survives between requests: what the
  * server needs again on a retry travels in `requestState`, which [[ask]] manages for you.
+ *
+ * @param answers
+ *   answers to earlier MRTR rounds: this retry's `inputResponses` plus the answers carried in state
  */
 final class RequestContext[F[_]] private[whiskers] (
     val requestId: RequestId,
     val method: String,
     val meta: RequestMeta,
-    /** Answers to earlier MRTR rounds: this retry's `inputResponses` plus answers carried in state. */
     val answers: Vector[(String, Json)],
     private[whiskers] val binding: String,
     private[whiskers] val state: RequestState,

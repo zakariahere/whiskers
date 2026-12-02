@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="whiskers">
+  <title>whiskers</title>
+  <path d="M9 25 L9 7 L24 17 H40 L55 7 V45 a11 11 0 0 1 -11 11 H20 a11 11 0 0 1 -11 -11 Z" fill="#7B6CFF" stroke="#7B6CFF" stroke-width="3" stroke-linejoin="round"/>
+  <ellipse cx="23.5" cy="30" rx="3" ry="4" fill="#10131A"/>
+  <ellipse cx="40.5" cy="30" rx="3" ry="4" fill="#10131A"/>
+  <path d="M28.5 38.5 H35.5 L32 42.5 Z" fill="#3DE0B8" stroke="#3DE0B8" stroke-width="2" stroke-linejoin="round"/>
+  <g stroke="#3DE0B8" stroke-width="2.6" stroke-linecap="round" fill="none">
+    <path d="M24 40 L2 35"/>
+    <path d="M24 44 L2 45"/>
+    <path d="M25 48 L4 55"/>
+    <path d="M40 40 L62 35"/>
+    <path d="M40 44 L62 45"/>
+    <path d="M39 48 L60 55"/>
+  </g>
+</svg>

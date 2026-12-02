@@ -28,8 +28,8 @@ import whiskers.server.McpServer
 import java.nio.charset.StandardCharsets.UTF_8
 
 /**
- * Serves an [[McpServer]] over newline-delimited JSON-RPC: the stdio transport. Each request runs on its own
- * fiber, so a slow tool does not block the others, and `notifications/cancelled` cancels it.
+ * Serves an [[whiskers.server.McpServer]] over newline-delimited JSON-RPC: the stdio transport. Each request
+ * runs on its own fiber, so a slow tool does not block the others, and `notifications/cancelled` cancels it.
  *
  * Nothing but protocol messages may reach stdout: log to stderr.
  */
