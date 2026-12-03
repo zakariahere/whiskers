@@ -46,7 +46,7 @@ trait McpServer[F[_]] {
    */
   def handle(request: Request, emit: Notification => F[Unit]): F[Response] = handle(request, emit, None)
 
-  /** [[handle]] for a caller the transport has authenticated (see [[AuthInfo]]). */
+  /** `handle` for a caller the transport has authenticated (see [[AuthInfo]]). */
   def handle(request: Request, emit: Notification => F[Unit], auth: Option[AuthInfo]): F[Response]
 }
 
