@@ -16,7 +16,7 @@
 
 package whiskers.stdio
 
-import cats.effect.std.Mutex
+import cats.effect.std.{Mutex, Supervisor}
 import cats.effect.{Async, Deferred, Ref, Resource}
 import cats.effect.syntax.all._
 import cats.syntax.all._
@@ -73,21 +73,41 @@ object StdioClient {
     type Pending = Map[RequestId, (Deferred[F, Either[Throwable, Response]], Notification => F[Unit])]
 
     for {
-      pending <- Resource.eval(Ref.of[F, Pending](Map.empty))
-      lock    <- Resource.eval(Mutex[F])
+      pending    <- Resource.eval(Ref.of[F, Pending](Map.empty))
+      lock       <- Resource.eval(Mutex[F])
+      supervisor <- Supervisor[F](await = false)
+      handler    <- Resource.eval(Ref.of[F, Request => F[Response]](ClientTransport.refuse[F]))
       write  = (m: JsonRpcMessage) => lock.lock.surround(out(JsonRpcMessage.render(m)))
       closed = McpException(McpError.internal("the server closed the connection"))
+      ended  = McpException(McpError.internal("the server ended the subscription"))
       reader = in
         .filter(_.trim.nonEmpty)
         .evalMap { line =>
           JsonRpcMessage.parse(line) match {
-            case Right(r @ Success(id, _))       => complete(pending, id, r)
-            case Right(r @ Failure(Some(id), _)) => complete(pending, id, r)
-            case Right(n: Notification)          =>
-              // Progress notifications carry the request id as their token (that is what McpClient sends).
-              val target = n.params.flatMap(_(Protocol.Meta.ProgressToken)).flatMap(_.as[RequestId].toOption)
+            case Right(r @ Success(id, _))                              => complete(pending, id, r)
+            case Right(r @ Failure(Some(id), _))                        => complete(pending, id, r)
+            case Right(Notification(Protocol.Method.Cancelled, params)) =>
+              // On stdio a server sends this only to end a subscriptions/listen stream it opened.
+              params.flatMap(_("requestId")).flatMap(_.as[RequestId].toOption).traverse_ { id =>
+                pending.modify(m => (m - id, m.get(id))).flatMap(_.traverse_(_._1.complete(Left(ended)).void))
+              }
+            case Right(n: Notification) =>
+              // One channel for everything: progress carries the request id as its token (that is what
+              // McpClient sends), and listen notifications carry their subscription id in `_meta`.
+              val target = n.params
+                .flatMap(_(Protocol.Meta.ProgressToken))
+                .flatMap(_.as[RequestId].toOption)
+                .orElse(ChangeEvent.subscriptionOf(n))
               target.fold(F.unit)(id => pending.get.flatMap(_.get(id).traverse_(_._2(n))))
-            case _ => F.unit // servers must not send requests; unparseable lines are dropped
+            case Right(r: Request) =>
+              // Only legacy (2025) servers send requests; answer each on its own fiber so a slow user or
+              // model does not stall the channel.
+              supervisor
+                .supervise(
+                  handler.get.flatMap(_(r)).flatMap(resp => write(resp)).handleErrorWith(_ => F.unit)
+                )
+                .void
+            case _ => F.unit // unparseable lines are dropped
           }
         }
         .onFinalize(
@@ -106,6 +126,10 @@ object StdioClient {
           (pending.update(_ + (req.id -> (done -> onNotification))) *> write(req) *> done.get.rethrow)
             .onCancel(pending.update(_ - req.id) *> write(cancelled).attempt.void)
         }
+
+      def notify(notification: Notification, headers: List[(String, String)]): F[Unit] = write(notification)
+
+      def onServerRequest(h: Request => F[Response]): F[Unit] = handler.set(h)
     }
   }
 

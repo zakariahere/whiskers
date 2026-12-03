@@ -41,11 +41,30 @@ trait ClientTransport[F[_]] {
       onNotification: Notification => F[Unit]
   ): F[Response]
 
+  /**
+   * Sends a notification and returns once it is handed over. Only legacy (2025) servers need any
+   * (`notifications/initialized`); cancellation goes through the transport's own mechanism.
+   */
+  def notify(notification: Notification, headers: List[(String, String)]): F[Unit]
+
+  /**
+   * Installs the handler for requests the server sends on its own. Servers on 2026-07-28 never do (they use
+   * `input_required` results instead); legacy servers send `sampling/createMessage`, `elicitation/create`,
+   * `roots/list` and `ping`, which [[McpClient]] answers with its [[InputHandler]].
+   */
+  def onServerRequest(handler: Request => F[Response]): F[Unit]
+
   /** True when the transport sends `Mcp-Param-*` headers, so the client must know tool schemas first. */
   def usesParamHeaders: Boolean = false
 }
 
 object ClientTransport {
+
+  /**
+   * A failure that says nothing about which protocol the server speaks, such as an authorization failure. The
+   * era probe rethrows these instead of falling back to the 2025 handshake.
+   */
+  trait Fatal extends Throwable
 
   /**
    * Talks to a server in the same JVM. Every message still goes through JSON text, so this exercises the same
@@ -61,7 +80,15 @@ object ClientTransport {
         )
         back <- Async[F].fromEither(roundTrip[Response](resp))
       } yield back
+
+    // A 2026-07-28 server neither needs client notifications nor sends requests.
+    def notify(notification: Notification, headers: List[(String, String)]): F[Unit] = Async[F].unit
+    def onServerRequest(handler: Request => F[Response]): F[Unit]                    = Async[F].unit
   }
+
+  /** The handler a transport starts with: answers every server request with "method not found". */
+  def refuse[F[_]](implicit F: cats.Applicative[F]): Request => F[Response] =
+    r => F.pure(JsonRpcMessage.Failure(Some(r.id), McpError.methodNotFound(r.method)))
 
   private def roundTrip[A <: JsonRpcMessage](
       m: A

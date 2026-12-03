@@ -258,6 +258,9 @@ object ResultType {
   val Complete      = "complete"
   val InputRequired = "input_required"
 
+  /** A task handle instead of the result (Tasks extension). Only `tools/call` may return it. */
+  val Task = "task"
+
   /** Absent means "complete": that is how results from servers on earlier revisions must be read. */
   def of(result: JsonObject): String = result("resultType").flatMap(_.asString).getOrElse(Complete)
 }

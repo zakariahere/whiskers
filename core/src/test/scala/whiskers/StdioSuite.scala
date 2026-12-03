@@ -32,12 +32,15 @@ class StdioSuite extends CatsEffectSuite {
 
   /** Client and server joined by two in-memory line pipes, exactly as stdin/stdout would carry them. */
   private def connected(cancelled: Deferred[IO, Unit]): Resource[IO, McpClient[IO]] =
+    connectedTo(Fixtures.server(cancelled))
+
+  private def connectedTo(server: whiskers.server.McpServer[IO]): Resource[IO, McpClient[IO]] =
     for {
       toServer <- Resource.eval(Queue.unbounded[IO, Option[String]])
       toClient <- Resource.eval(Queue.unbounded[IO, Option[String]])
       _        <- StdioServer
         .serve(
-          Fixtures.server(cancelled),
+          server,
           Stream.fromQueueNoneTerminated(toServer),
           l => toClient.offer(Some(l))
         )
@@ -77,5 +80,42 @@ class StdioSuite extends CatsEffectSuite {
         }
       }
       .assertEquals(2)
+  }
+
+  test("two listen streams share one stdio channel, demultiplexed by subscription id") {
+    whiskers.server.ServerNotifier[IO]().flatMap { notifier =>
+      connectedTo(Fixtures.liveServer(notifier)).use { client =>
+        val notes = SubscriptionFilter.empty.withResources("notes://1")
+        val tools = SubscriptionFilter.empty.withToolsListChanged
+        (client.listen(notes), client.listen(tools)).tupled.use { case (a, b) =>
+          for {
+            _   <- notifier.resourceUpdated("notes://2") *> notifier.toolsListChanged
+            sum <- client.callTool("add", JsonObject("a" -> 1.asJson, "b" -> 1.asJson)) // interleaved
+            _   <- notifier.resourceUpdated("notes://1")
+            ea  <- a.events.head.compile.lastOrError.timeout(5.seconds)
+            eb  <- b.events.head.compile.lastOrError.timeout(5.seconds)
+          } yield {
+            assertEquals(sum.text, "2")
+            assertEquals(ea, ChangeEvent.ResourceUpdated("notes://1"))
+            assertEquals(eb, ChangeEvent.ToolsListChanged)
+          }
+        }
+      }
+    }
+  }
+
+  test("closing one listen stream over stdio leaves the others running") {
+    whiskers.server
+      .ServerNotifier[IO]()
+      .flatMap { notifier =>
+        connectedTo(Fixtures.liveServer(notifier)).use { client =>
+          val tools = SubscriptionFilter.empty.withToolsListChanged
+          client.listen(tools).use { keep =>
+            client.listen(tools).use_ *> notifier.toolsListChanged *>
+              keep.events.head.compile.lastOrError.timeout(5.seconds)
+          }
+        }
+      }
+      .assertEquals(ChangeEvent.ToolsListChanged)
   }
 }

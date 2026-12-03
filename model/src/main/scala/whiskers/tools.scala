@@ -66,6 +66,15 @@ final case class Tool private (
   def withOutputSchema(s: JsonObject): Tool     = copy(outputSchema = Some(s))
   def withAnnotations(a: ToolAnnotations): Tool = copy(annotations = Some(a))
   def withExtra(key: String, value: Json): Tool = copy(extras = extras.add(key, value))
+
+  /**
+   * Shows this tool's results in the MCP App at `resourceUri` (a `ui://` resource, see [[Apps]]), on hosts
+   * that render apps. Others ignore it and show the text result.
+   */
+  def withApp(resourceUri: String, visibility: List[Apps.Visibility] = Nil): Tool = {
+    val meta = extras("_meta").flatMap(_.asObject).getOrElse(JsonObject.empty)
+    withExtra("_meta", Json.fromJsonObject(meta.deepMerge(Apps.toolMeta(resourceUri, visibility))))
+  }
 }
 
 object Tool {

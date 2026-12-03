@@ -36,7 +36,8 @@ final class RequestContext[F[_]] private[whiskers] (
     val answers: Vector[(String, Json)],
     private[whiskers] val binding: String,
     private[whiskers] val state: RequestState,
-    emit: JsonRpcMessage.Notification => F[Unit]
+    emit: JsonRpcMessage.Notification => F[Unit],
+    val auth: Option[AuthInfo] = None
 )(implicit F: Sync[F]) {
 
   def clientCapabilities: ClientCapabilities = meta.clientCapabilities
@@ -87,7 +88,7 @@ final class RequestContext[F[_]] private[whiskers] (
       json.as[A].leftMap(e => McpException(McpError.invalidParams(s"inputResponses.$key: ${e.getMessage}")))
     )
 
-  private def requireCapability(request: InputRequest): F[Unit] = {
+  private[server] def requireCapability(request: InputRequest): F[Unit] = {
     val caps         = meta.clientCapabilities
     val mode         = request.params("mode").flatMap(_.asString)
     val (ok, needed) = request.method match {

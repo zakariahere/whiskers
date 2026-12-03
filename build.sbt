@@ -1,7 +1,7 @@
 // whiskers — a pure-Scala Model Context Protocol (MCP) client and server, built on Cats Effect and fs2.
 // Targets protocol revision 2026-07-28 (the stateless core people call "MCP 2.0").
 
-ThisBuild / tlBaseVersion := "0.1"
+ThisBuild / tlBaseVersion := "0.2"
 ThisBuild / description := "A pure-Scala Model Context Protocol (2026-07-28) client and server, built on Cats Effect and fs2"
 ThisBuild / organization     := "io.github.zakariahere"
 ThisBuild / organizationName := "whiskers contributors"
@@ -74,6 +74,7 @@ lazy val core = project
       "org.typelevel" %% "cats-effect"         % V.catsEffect,
       "co.fs2"        %% "fs2-core"            % V.fs2,
       "co.fs2"        %% "fs2-io"              % V.fs2,
+      "org.snakeyaml"  % "snakeyaml-engine"    % "2.10", // SKILL.md frontmatter (Skills extension)
       "org.typelevel" %% "munit-cats-effect"   % V.munitCatsEffect % Test,
       "org.typelevel" %% "cats-effect-testkit" % V.catsEffect      % Test
     )

@@ -28,6 +28,8 @@ import whiskers._
 import whiskers.client.McpClient
 import whiskers.server.McpServer
 
+import scala.concurrent.duration._
+
 class HttpSuite extends CatsEffectSuite {
 
   private val endpoint = uri"http://localhost/mcp"
@@ -178,5 +180,87 @@ class HttpSuite extends CatsEffectSuite {
 
   implicit private class TraverseOps[A](xs: List[A]) {
     def traverse[B](f: A => IO[B]): IO[List[B]] = cats.syntax.all.toTraverseOps(xs).traverse(f)
+  }
+
+  test("subscriptions/listen is an SSE stream with keep-alive comments the client ignores") {
+    whiskers.server
+      .ServerNotifier[IO]()
+      .flatMap { notifier =>
+        val routes = McpRoutes(Fixtures.liveServer(notifier), McpRoutes.Config(keepAlive = Some(20.millis)))
+        McpClient(
+          HttpClientTransport(Client.fromHttpApp(routes.orNotFound), endpoint),
+          Implementation("t", "1")
+        )
+          .flatMap { c =>
+            c.listen(SubscriptionFilter.empty.withResources("notes://1")).use { sub =>
+              IO.sleep(100.millis) *> notifier.resourceUpdated("notes://1") *> notifier.close *>
+                sub.events.compile.toList.timeout(5.seconds)
+            }
+          }
+      }
+      .assertEquals(List(ChangeEvent.ResourceUpdated("notes://1")))
+  }
+
+  test("subscriptions/listen without Accept: text/event-stream is 406") {
+    whiskers.server
+      .ServerNotifier[IO]()
+      .flatMap { notifier =>
+        val s    = Fixtures.liveServer(notifier)
+        val meta = RequestMeta(Protocol.Version, ClientCapabilities.empty).asJson
+        val body = JsonRpcMessage.render(
+          JsonRpcMessage.Request(
+            RequestId(1L),
+            Protocol.Method.SubscriptionsListen,
+            JsonObject("notifications" -> SubscriptionFilter.everything().asJson, "_meta" -> meta)
+          )
+        )
+        val req = Request[IO](Method.POST, endpoint)
+          .withEntity(body)
+          .withContentType(`Content-Type`(MediaType.application.json))
+          .putHeaders("MCP-Protocol-Version" -> "2026-07-28", "Mcp-Method" -> "subscriptions/listen")
+        Client.fromHttpApp(McpRoutes(s).orNotFound).run(req).use(r => IO.pure(r.status))
+      }
+      .assertEquals(Status.NotAcceptable)
+  }
+
+  test("tasks over HTTP: Mcp-Name carries the taskId, and the server checks it") {
+    whiskers.server.TaskManager.inMemory[IO](pollInterval = Some(5.millis)).use { mgr =>
+      val s = McpServer
+        .builder[IO](Implementation("tasks-http", "1"))
+        .withTasks(mgr)
+        .withTool(
+          whiskers.server.ServerTool.task[IO](Tool("deploy", "Deploys", Tool.NoArguments)) { (_, ctx) =>
+            ctx.confirm("go", "Deploy?").map(ok => CallToolResult.text(if (ok) "deployed" else "aborted"))
+          }
+        )
+        .build
+      val yes     = ElicitResult.Accept(JsonObject("confirm" -> true.asJson)): ElicitResult
+      val handler = whiskers.client.InputHandler.elicitation[IO]()(_ => IO.pure(yes))
+      for {
+        c <- McpClient(HttpClientTransport(http(s), endpoint), Implementation("http-test", "1"))
+        tasking = c.assumeModern.withTasks(5.millis).withInputHandler(handler)
+        r <- tasking.callTool("deploy")
+        _ = assertEquals(r.content, List(Content.Text("deployed")))
+        // A tasks/get whose Mcp-Name names another task is a header mismatch.
+        h <- tasking.startTool("deploy").map(_.swap.toOption.get)
+        meta = RequestMeta(Protocol.Version, Tasks.capability).asJson
+        body = JsonRpcMessage.render(
+          JsonRpcMessage.Request(
+            RequestId(9L),
+            Protocol.Method.TasksGet,
+            JsonObject("taskId" -> h.taskId.asJson, "_meta" -> meta)
+          )
+        )
+        req = Request[IO](Method.POST, endpoint)
+          .withEntity(body)
+          .withContentType(`Content-Type`(MediaType.application.json))
+          .putHeaders(
+            "MCP-Protocol-Version" -> "2026-07-28",
+            "Mcp-Method"           -> "tasks/get",
+            "Mcp-Name"             -> "not-it"
+          )
+        status <- http(s).run(req).use(r => IO.pure(r.status))
+      } yield assertEquals(status, Status.BadRequest)
+    }
   }
 }

@@ -201,7 +201,7 @@ class ServerSuite extends CatsEffectSuite {
       } yield {
         assertEquals(list.map(_.uri), List("notes://index"))
         assertEquals(index, List(ResourceContents.Text("notes://index", "1, 2", Some("text/plain"))))
-        assertEquals(note.collect { case ResourceContents.Text(_, t, _) => t }, List("note 42"))
+        assertEquals(note.collect { case ResourceContents.Text(_, t, _, _) => t }, List("note 42"))
         assertEquals(miss, McpError.InvalidParams)
       }
     }

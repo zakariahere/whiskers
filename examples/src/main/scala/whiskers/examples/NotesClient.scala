@@ -66,7 +66,9 @@ object NotesClient extends IOApp.Simple {
           _ <- client
             .readResource("notes://1")
             .flatMap(cs =>
-              IO.println(s"notes://1 -> ${cs.collect { case ResourceContents.Text(_, t, _) => t }.mkString}")
+              IO.println(
+                s"notes://1 -> ${cs.collect { case ResourceContents.Text(_, t, _, _) => t }.mkString}"
+              )
             )
           _ <- client
             .callTool("delete_note", JsonObject("id" -> 1.asJson))

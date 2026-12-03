@@ -37,7 +37,10 @@ own. whiskers is built for that revision from the start rather than adapted to i
   cancels it. On **Streamable HTTP** (http4s), every mirrored header is checked against the body, and
   responses switch to SSE only when there is progress to stream.
 - **A client that does the work.** `McpClient` handles MRTR rounds, follows cursors, caches lists for the
-  `ttlMs` the server allows, and sends the `Mcp-Param-*` headers declared with `x-mcp-header`.
+  `ttlMs` the server allows, and sends the `Mcp-Param-*` headers declared with `x-mcp-header`. It also falls
+  back to the 2025 `initialize` handshake when a server is older, and runs the OAuth flow when a server asks for
+  it.
+- **The extensions too.** Tasks, Skills and the server side of MCP Apps.
 - **Interoperable.** Verified against the official MCP TypeScript SDK v2 client over stdio and HTTP.
 - **Typelevel stack.** Cats Effect 3, fs2, circe, http4s 0.23. Scala 2.13 and 3.
 
@@ -49,6 +52,11 @@ own. whiskers is built for that revision from the start rather than adapted to i
 - [Multi Round-Trip Requests](#multi-round-trip-requests)
 - [Transports](#transports)
 - [Testing your server](#testing-your-server)
+- [Live updates: `subscriptions/listen`](#live-updates-subscriptionslisten)
+- [Completion and pagination](#completion-and-pagination)
+- [Talking to 2025 servers](#talking-to-2025-servers)
+- [Authorization](#authorization)
+- [Extensions](#extensions): Tasks, Skills, MCP Apps
 - [Spec coverage](#spec-coverage)
 - [Building and releasing](#building-and-releasing)
 
@@ -60,6 +68,9 @@ libraryDependencies ++= Seq(
   "io.github.zakariahere" %% "whiskers-http4s" % "0.1.0"  // Streamable HTTP (optional)
 )
 ```
+
+The 0.2 features below (listen, completion, legacy fallback, authorization, extensions) are on `main` ahead of
+the 0.2.0 release. To try them now, run `sbt +publishLocal` and depend on the version it prints.
 
 With scala-cli:
 
@@ -239,6 +250,172 @@ for {
 } yield assertEquals(result.text, "Hello, cat!")
 ```
 
+## Live updates: `subscriptions/listen`
+
+Change notifications are opt-in and travel on one long-lived request. Attach a `ServerNotifier` and publish to it
+whenever something changes. The server then advertises `listChanged` and `subscribe`:
+
+```scala
+for {
+  notifier <- ServerNotifier[IO]()
+  server    = McpServer.builder[IO](info).withNotifier(notifier).withDynamicTools(registry.get)./* ... */.build
+  _        <- notifier.toolsListChanged            // after the registry changed
+  _        <- notifier.resourceUpdated("notes://3") // reaches subscribers of notes://3 and of notes://
+} yield ()
+```
+
+On the client, `listen` is a `Resource`. It is ready once the server has acknowledged the filter, and releasing
+it closes the stream:
+
+```scala
+client.listen(SubscriptionFilter.empty.withToolsListChanged.withResources("notes://")).use { sub =>
+  sub.events.evalMap(e => IO.println(s"changed: $e")).compile.drain
+}
+```
+
+`sub.acknowledged` says which kinds the server agreed to send. A `ToolsListChanged` event also drops the client's
+cached tool list. Over HTTP the stream is SSE with keep-alive comments (`McpRoutes.Config(keepAlive = ...)`).
+Over stdio, several streams share the pipe and are told apart by their `subscriptionId`.
+
+## Completion and pagination
+
+```scala
+ServerPrompt.simple[IO](review)(render).withArgumentValues("language")(_ => IO.pure(Seq("scala", "python")))
+ServerResourceTemplate[IO](repos)(read)
+  .withVariableValues("owner")(_ => IO.pure(owners))
+  .withVariableValues("repo")(filled => reposOf(filled("owner")))  // sees the values already chosen
+
+client.complete(CompletionRef.PromptRef("review"), "language", "sc") // Completion(List("scala"), ...)
+```
+
+`withVariableValues` and `withArgumentValues` keep the candidates that start with what the user typed, at most
+100 of them. For full control, use `withCompletion(req => ...)`.
+
+`.withPageSize(50)` splits every list into pages. Cursors are opaque and stateless (a list name plus an offset),
+so any instance can serve the next page, and a forged cursor gets `-32602`. `McpClient.listTools` and friends
+follow the cursors for you. `listPage` gets one page at a time.
+
+## Talking to 2025 servers
+
+Most MCP servers in the wild still speak the `initialize`-era revisions (2024-11-05 to 2025-11-25). Before its
+first request, `McpClient` probes with `server/discover`. A server that answers it, or answers with a 2026 error
+code, is modern. Anything else (another error, a non-JSON-RPC reply, silence) means a legacy server, and the
+client performs the old handshake once and keeps using the same API:
+
+```scala
+client.protocolEra  // Era.Modern, or Era.Legacy("2025-11-25")
+client.withEraProbeTimeout(3.seconds) // how long a silent server gets (default 10s)
+client.assumeModern                   // skip the probe when you know
+```
+
+Against a legacy server, the server's own requests (elicitation, sampling, roots, ping) are answered by your
+`InputHandler`, and over HTTP the `Mcp-Session-Id` session is kept for you. Two things have no 2025 equivalent:
+`listen` fails with `-32601`, and a session the server drops (HTTP 404) is not re-established. This was checked
+against the official `server-everything`, both its 2025 build and its 2026 build.
+
+## Authorization
+
+On Streamable HTTP, a server can require OAuth 2.1 access tokens. `ResourceAuth` serves the Protected Resource
+Metadata (RFC 9728), answers `401` with `WWW-Authenticate: Bearer resource_metadata=...`, and answers `403`
+`insufficient_scope` when a tool needs more scope than the token has:
+
+```scala
+val auth = new ResourceAuth[IO](
+  ProtectedResource(uri"https://mcp.example.com/mcp", List("https://auth.example.com"), List("notes:read")),
+  TokenValidator.introspection(http, uri"https://auth.example.com/introspect", uri"https://mcp.example.com/mcp"),
+  ResourceAuth.scopesByTool(Map("delete_note" -> Set("notes:write")))
+)
+WhiskersEmber.server(server, auth = Some(auth))  // handlers read the caller from ctx.auth
+```
+
+Tokens are checked for their audience (RFC 8707): a token issued for another server is refused.
+
+The client side handles the whole flow. It discovers the authorization server and checks that its metadata names
+the exact `issuer`. It then registers (pre-registered credentials, a Client ID Metadata Document, or Dynamic
+Client Registration as a fallback) and runs PKCE (S256) with `resource` indicators. The redirect is validated by
+`iss` (RFC 9207) before `state`. Tokens are refreshed before they expire, and a `403` steps up to the union of
+scopes:
+
+```scala
+WhiskersEmber.oauthClient[IO](
+  uri"https://mcp.example.com/mcp",
+  Implementation("my-app", "1.0.0"),
+  OAuthConfig(Authorizer.loopbackRedirect(port"8765"), clientName = "My App"),
+  Authorizer.loopback[IO](port"8765", open = Some(Authorizer.openInBrowser[IO](_)))
+).use(client => client.listTools)
+```
+
+`Authorizer.loopback` opens the browser and catches the redirect on `127.0.0.1`. An OAuth failure is fatal, so
+the client never falls back to the legacy protocol because of one. Authorization is for HTTP only: the spec says
+stdio servers take credentials from their environment.
+
+## Extensions
+
+Extensions are negotiated per request in `capabilities.extensions`. whiskers implements the three official ones.
+
+### Tasks (`io.modelcontextprotocol/tasks`)
+
+Long-running tools return a task handle at once. The client polls `tasks/get`, or listens for
+`notifications/tasks`, until the task is done. A task tool is written in direct style: `ctx.ask` *waits* for the
+answer, because a task lives in one fiber:
+
+```scala
+TaskManager.inMemory[IO](notifier = Some(notifier)).use { tasks =>
+  val server = McpServer.builder[IO](info).withNotifier(notifier).withTasks(tasks)
+    .withTool(ServerTool.task[IO](Tool("deploy", "Deploys the app", Tool.NoArguments)) { (_, ctx) =>
+      for {
+        ok <- ctx.confirm("go", "Deploy to production?")  // the task sits in input_required meanwhile
+        _  <- ctx.status("rolling out")                    // the statusMessage pollers see
+      } yield CallToolResult.text(if (ok) "deployed" else "aborted")
+    })
+    .build
+  /* ... */
+}
+
+client.withTasks().callTool("deploy")  // polls and answers input_required for you
+client.withTasks().startTool("deploy") // Left(task): keep the id, then awaitTask / getTask / cancelTask
+```
+
+The same body also serves clients that don't declare the extension. It runs inline, and `ask` turns into MRTR
+rounds. `ServerTool.task(tool, required = true)` refuses those clients with `-32021` instead. Cancelling the
+fiber that waits on a task also sends `tasks/cancel`. Task ids are random UUIDs bound to the caller's token
+(`sub` and `client_id`): any other caller is told the task does not exist. Over HTTP, `tasks/*` requests carry
+`Mcp-Name: <taskId>` so that a load balancer can pin a task to the instance that runs it.
+
+### Skills (`io.modelcontextprotocol/skills`)
+
+Publish [Agent Skills](https://agentskills.io) as `skill://` resources. Each skill directory with a `SKILL.md`
+becomes one:
+
+```scala
+SkillRegistry.fromDirectory[IO](Paths.get(sys.props("user.home"), ".claude", "skills")).map { skills =>
+  McpServer.builder[IO](info).withSkills(skills).build
+}
+```
+
+The server answers `skills/list` and `skills/get` with the frontmatter, parsed from YAML and passed on verbatim,
+plus a manifest with each file's `sha256` digest and size. Files are served through `resources/read` (text or
+blob), and directories through `resources/directory/read`. Skill names must match their directory, nested skills
+count as files of their parent, and dotfiles are skipped. `SkillRegistry.of(Bundle(...))` builds a registry in
+memory. On the client, `listSkills`, `getSkill` and `readDirectory` fetch the entries, and `Skill.verify(entry,
+contents)` checks a file against its digest, which the spec requires before a host uses it.
+
+### MCP Apps (`io.modelcontextprotocol/ui`)
+
+A tool can name an HTML `ui://` resource that the host renders in a sandboxed iframe. Nearly all of this
+extension happens in the host. On the server, you publish the HTML with its sandbox settings and point tools at
+it:
+
+```scala
+.withResource(ServerResource.app[IO]("ui://weather/dashboard", "Weather",
+  Apps.ResourceMeta(csp = Some(Apps.Csp(connectDomains = List("https://api.weather.example")))))(html))
+.withTool(ServerTool.simple[IO, City](Tool(/* ... */).withApp("ui://weather/dashboard"))(forecast))
+```
+
+`Apps.supported(ctx.clientCapabilities)` tells you whether the host will render the app, and
+`List(Apps.Visibility.App)` hides a tool from the model so that only the app can call it. This follows the
+extension's stable revision, 2026-01-26.
+
 ## Spec coverage
 
 | Feature | |
@@ -252,11 +429,13 @@ for {
 | `ttlMs` / `cacheScope`, deterministic list order | ✅ |
 | stdio transport | ✅ |
 | Streamable HTTP with header validation, `x-mcp-header`, Base64 sentinel, Origin checks | ✅ |
-| `subscriptions/listen` | 🚧 |
-| `completion/complete`, server-side pagination cursors | 🚧 |
-| Extensions: Tasks, MCP Apps, Skills over MCP | 🚧 |
-| Authorization (OAuth 2.1, CIMD, `iss` validation) | 🚧 |
-| Fallback to `initialize`-era (2025) servers | 🚧 |
+| `subscriptions/listen`: list changes, resource subscriptions, SSE keep-alive, stdio demultiplexing | ✅ 0.2 |
+| `completion/complete`, opaque server-side pagination cursors, dynamic registries | ✅ 0.2 |
+| Fallback to `initialize`-era (2025) servers over stdio and HTTP | ✅ 0.2 |
+| Authorization: Protected Resource Metadata, audience checks, OAuth 2.1 + PKCE client, CIMD, DCR, RFC 9207 `iss`, step-up | ✅ 0.2 |
+| Extension: Tasks (server and client, `notifications/tasks`, `Mcp-Name` routing) | ✅ 0.2 |
+| Extension: Skills over MCP (`skills/list`, `skills/get`, `resources/directory/read`, digests) | ✅ 0.2 |
+| Extension: MCP Apps, server side (`ui://` resources, `_meta.ui`, tool linkage; the host side is out of scope) | ✅ 0.2 |
 
 **Interop.** The [examples](examples/src/main/scala/whiskers/examples) notes server has been driven by the
 official `@modelcontextprotocol/client` 2.4.0 over stdio and Streamable HTTP. That run covered discovery, tools,

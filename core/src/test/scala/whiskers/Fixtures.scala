@@ -97,4 +97,18 @@ object Fixtures {
         }
       )
       .build
+
+  /** A small server with a notifier, for `subscriptions/listen` over each transport. */
+  def liveServer(notifier: ServerNotifier[IO]): McpServer[IO] =
+    McpServer
+      .builder[IO](Implementation("live-fixture", "1.0.0"))
+      .withNotifier(notifier)
+      .withTool(
+        ServerTool.simple[IO, AddArgs](addTool)(a => IO.pure(CallToolResult.text((a.a + a.b).toString)))
+      )
+      .withResourceTemplate(ServerResourceTemplate[IO](ResourceTemplate("notes://{id}", "note")) {
+        (uri, vars, _) =>
+          IO.pure(Reply.complete(List(ResourceContents.text(uri, s"note ${vars("id")}"))))
+      })
+      .build
 }

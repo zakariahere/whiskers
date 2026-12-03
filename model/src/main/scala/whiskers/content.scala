@@ -58,24 +58,48 @@ object Annotations {
   }
 }
 
-/** The body of a resource: text, or base64-encoded bytes. */
+/**
+ * The body of a resource: text, or base64-encoded bytes. `meta` is the item's `_meta` (MCP Apps puts its
+ * security settings there, under `ui`).
+ */
 sealed trait ResourceContents extends Product with Serializable {
   def uri: String
   def mimeType: Option[String]
+  def meta: Option[JsonObject]
 }
 
 object ResourceContents {
-  final case class Text(uri: String, text: String, mimeType: Option[String] = None) extends ResourceContents
-  final case class Blob(uri: String, blob: String, mimeType: Option[String] = None) extends ResourceContents
+  final case class Text(
+      uri: String,
+      text: String,
+      mimeType: Option[String] = None,
+      meta: Option[JsonObject] = None
+  ) extends ResourceContents
+  final case class Blob(
+      uri: String,
+      blob: String,
+      mimeType: Option[String] = None,
+      meta: Option[JsonObject] = None
+  ) extends ResourceContents
 
   def text(uri: String, text: String, mimeType: String = "text/plain"): ResourceContents =
     Text(uri, text, Some(mimeType))
 
   implicit val encoder: Encoder[ResourceContents] = Encoder.instance {
-    case Text(uri, text, mime) =>
-      Wire.writer.field("uri", uri).optional("mimeType", mime).field("text", text).toJson
-    case Blob(uri, blob, mime) =>
-      Wire.writer.field("uri", uri).optional("mimeType", mime).field("blob", blob).toJson
+    case Text(uri, text, mime, meta) =>
+      Wire.writer
+        .field("uri", uri)
+        .optional("mimeType", mime)
+        .field("text", text)
+        .optional("_meta", meta)
+        .toJson
+    case Blob(uri, blob, mime, meta) =>
+      Wire.writer
+        .field("uri", uri)
+        .optional("mimeType", mime)
+        .field("blob", blob)
+        .optional("_meta", meta)
+        .toJson
   }
 
   implicit val decoder: Decoder[ResourceContents] = Decoder.instance { c =>
@@ -84,9 +108,10 @@ object ResourceContents {
       mime <- c.get[Option[String]]("mimeType")
       text <- c.get[Option[String]]("text")
       blob <- c.get[Option[String]]("blob")
+      meta <- c.get[Option[JsonObject]]("_meta")
       out  <- (text, blob) match {
-        case (Some(t), _)    => Right(Text(uri, t, mime))
-        case (None, Some(b)) => Right(Blob(uri, b, mime))
+        case (Some(t), _)    => Right(Text(uri, t, mime, meta))
+        case (None, Some(b)) => Right(Blob(uri, b, mime, meta))
         case _               => Left(DecodingFailure("resource contents need text or blob", c.history))
       }
     } yield out

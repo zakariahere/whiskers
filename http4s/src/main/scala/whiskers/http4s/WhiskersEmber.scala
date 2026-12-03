@@ -24,6 +24,7 @@ import org.http4s.ember.client.EmberClientBuilder
 import org.http4s.ember.server.EmberServerBuilder
 import org.http4s.server.Server
 import whiskers.Implementation
+import whiskers.http4s.auth.{Authorizer, OAuthClient, OAuthConfig, ResourceAuth, TokenStore}
 import whiskers.client.McpClient
 import whiskers.server.McpServer
 
@@ -35,13 +36,14 @@ object WhiskersEmber {
       mcp: McpServer[F],
       host: Host = ipv4"127.0.0.1",
       port: Port = port"8080",
-      config: McpRoutes.Config = McpRoutes.Config()
+      config: McpRoutes.Config = McpRoutes.Config(),
+      auth: Option[ResourceAuth[F]] = None
   ): Resource[F, Server] =
     EmberServerBuilder
       .default[F]
       .withHost(host)
       .withPort(port)
-      .withHttpApp(McpRoutes(mcp, config).orNotFound)
+      .withHttpApp(McpRoutes(mcp, config, auth).orNotFound)
       .build
 
   /** A client for the MCP endpoint at `endpoint`, with its own Ember HTTP client. */
@@ -54,4 +56,21 @@ object WhiskersEmber {
       .default[F]
       .build
       .evalMap(http => McpClient(HttpClientTransport(http, endpoint, headers), info))
+
+  /**
+   * A client for an OAuth-protected MCP endpoint: logs in through `authorizer` on the first `401`, then
+   * refreshes and steps up as needed. See [[whiskers.http4s.auth.OAuthClient]].
+   */
+  def oauthClient[F[_]: Async: Network](
+      endpoint: Uri,
+      info: Implementation,
+      config: OAuthConfig,
+      authorizer: Authorizer[F],
+      store: Option[TokenStore[F]] = None
+  ): Resource[F, McpClient[F]] =
+    EmberClientBuilder
+      .default[F]
+      .build
+      .evalMap(http => OAuthClient(http, endpoint.copy(fragment = None), config, authorizer, store))
+      .evalMap(authed => McpClient(HttpClientTransport(authed, endpoint), info))
 }
