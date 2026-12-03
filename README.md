@@ -64,8 +64,8 @@ own. whiskers is built for that revision from the start rather than adapted to i
 
 ```scala
 libraryDependencies ++= Seq(
-  "io.github.zakariahere" %% "whiskers"        % "0.1.0", // server, client, stdio
-  "io.github.zakariahere" %% "whiskers-http4s" % "0.1.0"  // Streamable HTTP (optional)
+  "io.github.zakariahere" %% "whiskers"        % "0.2.0", // server, client, stdio
+  "io.github.zakariahere" %% "whiskers-http4s" % "0.2.0"  // Streamable HTTP (optional)
 )
 ```
 
@@ -75,7 +75,7 @@ the 0.2.0 release. To try them now, run `sbt +publishLocal` and depend on the ve
 With scala-cli:
 
 ```scala
-//> using dep io.github.zakariahere::whiskers-http4s:0.1.0
+//> using dep io.github.zakariahere::whiskers-http4s:0.2.0
 ```
 
 | Artifact | Contents | Depends on |
